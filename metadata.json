@@ -1,0 +1,6 @@
+{
+  "name": "KINGDOM CLASH",
+  "description": "Game strategi pembangunan desa dan pertempuran 3D low-poly bergaya kartun dengan progres Town Hall 1-10, 8 jenis pasukan, dan 20+ layout desa bot unik.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

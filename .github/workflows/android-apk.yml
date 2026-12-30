@@ -1,0 +1,187 @@
+name: Build & Deploy Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      build_release:
+        description: "Build signed release APK (requires ANDROID_KEYSTORE_* secrets)"
+        type: boolean
+        required: false
+        default: false
+      publish_release:
+        description: "Publish generated APK to GitHub Releases"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+# Least-privilege default; individual jobs declare only what they require.
+permissions: {}
+
+jobs:
+  build-apk:
+    name: Verify & Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck TypeScript
+        run: npm run lint
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Sync Capacitor Android assets
+        run: npx cap sync android
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x android/gradlew
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Stage Debug APK & SHA-256 checksum
+        run: |
+          mkdir -p dist-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist-apk/kingdom-clash-debug.apk
+          (cd dist-apk && sha256sum kingdom-clash-debug.apk > kingdom-clash-debug.apk.sha256)
+          ls -lh dist-apk
+
+      - name: Prepare release signing keystore (if configured)
+        id: signing
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/release.keystore"
+            if [ -s "${RUNNER_TEMP}/release.keystore" ]; then
+              echo "has_signing=true" >> "$GITHUB_OUTPUT"
+              echo "Release signing keystore prepared."
+            else
+              echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            echo "Release keystore secrets not set; skipping signed release APK."
+          fi
+
+      - name: Build Signed Android Release APK
+        if: >-
+          steps.signing.outputs.has_signing == 'true' &&
+          (startsWith(github.ref, 'refs/tags/v') ||
+           github.ref == 'refs/heads/main' ||
+           github.ref == 'refs/heads/master' ||
+           (github.event_name == 'workflow_dispatch' && inputs.build_release))
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Stage & verify Signed Release APK
+        if: >-
+          steps.signing.outputs.has_signing == 'true' &&
+          (startsWith(github.ref, 'refs/tags/v') ||
+           github.ref == 'refs/heads/main' ||
+           github.ref == 'refs/heads/master' ||
+           (github.event_name == 'workflow_dispatch' && inputs.build_release))
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk dist-apk/kingdom-clash-release.apk
+          (cd dist-apk && sha256sum kingdom-clash-release.apk > kingdom-clash-release.apk.sha256)
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose dist-apk/kingdom-clash-release.apk
+          fi
+          ls -lh dist-apk
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Upload APK build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kingdom-clash-android-apk
+          path: dist-apk/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-release:
+    name: Publish APK to GitHub Releases
+    needs: build-apk
+    if: >-
+      github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: kingdom-clash-android-apk
+          path: dist-apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.0-build.{0}', github.run_number) }}
+          name: KINGDOM CLASH Android APK (${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('Build {0}', github.run_number) }})
+          files: dist-apk/*
+          generate_release_notes: true

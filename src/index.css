@@ -1,0 +1,121 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    touch-action: manipulation;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.text-stroke-sm {
+  text-shadow: 0 1px 0 rgba(20, 14, 8, 0.9), 0 2px 4px rgba(0, 0, 0, 0.55);
+}
+
+.game-panel {
+  background: rgba(29, 25, 22, 0.94);
+  border: 2px solid rgba(196, 155, 86, 0.62);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 232, 178, 0.16);
+}
+
+.game-panel-warm {
+  background: linear-gradient(180deg, rgba(48, 37, 29, 0.96) 0%, rgba(30, 23, 18, 0.96) 100%);
+  border: 2px solid rgba(214, 169, 86, 0.72);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 237, 194, 0.2);
+}
+
+.game-btn-gold {
+  background: linear-gradient(180deg, #f6c445 0%, #d98d1e 100%);
+  border: 2px solid #ffe49c;
+  color: #2c1804;
+  box-shadow: 0 3px 0 #8a4f0a, 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+.game-btn-gold:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.game-btn-gold:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #8a4f0a;
+}
+
+.game-btn-emerald {
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
+  border: 2px solid #bbf7d0;
+  color: #052e16;
+  box-shadow: 0 3px 0 #14532d, 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+.game-btn-emerald:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.game-btn-emerald:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #14532d;
+}
+
+.game-btn-crimson {
+  background: linear-gradient(180deg, #f87171 0%, #c81e1e 100%);
+  border: 2px solid #fecaca;
+  color: #ffffff;
+  box-shadow: 0 3px 0 #7f1d1d, 0 6px 14px rgba(0, 0, 0, 0.38);
+}
+.game-btn-crimson:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.game-btn-crimson:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #7f1d1d;
+}
+
+.game-btn-stone {
+  background: linear-gradient(180deg, #52473f 0%, #372f29 100%);
+  border: 1.5px solid rgba(214, 185, 138, 0.45);
+  color: #f5efe6;
+  box-shadow: 0 2px 0 #1f1914;
+}
+.game-btn-stone:hover:not(:disabled) {
+  border-color: rgba(246, 196, 69, 0.8);
+}
+.game-btn-stone:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #1f1914;
+}
+
+/* Custom sleek scrollbar for modals */
+.game-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.game-scroll::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 3px;
+}
+.game-scroll::-webkit-scrollbar-thumb {
+  background: rgba(214, 169, 86, 0.5);
+  border-radius: 3px;
+}

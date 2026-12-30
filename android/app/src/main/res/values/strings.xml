@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KINGDOM CLASH</string>
+    <string name="title_activity_main">KINGDOM CLASH</string>
+    <string name="package_name">com.kingdomclash.game</string>
+    <string name="custom_url_scheme">com.kingdomclash.game</string>
+</resources>
