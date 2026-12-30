@@ -1,12 +1,14 @@
 import React from 'react';
-import { Film, Play } from 'lucide-react';
+import { Cloud, Film, Play } from 'lucide-react';
 
 interface TitleScreenProps {
   onStart: () => void;
   onWatchTrailer: () => void;
+  onOpenBackup: () => void;
+  cloudConnected?: boolean;
 }
 
-export function TitleScreen({ onStart, onWatchTrailer }: TitleScreenProps) {
+export function TitleScreen({ onStart, onWatchTrailer, onOpenBackup, cloudConnected }: TitleScreenProps) {
   return (
     <div className="fixed inset-0 z-30 pointer-events-none flex flex-col items-center justify-between py-10 px-4">
       {/* Upper calm negative-space bespoke SVG royal crest title lockup */}
@@ -44,7 +46,7 @@ export function TitleScreen({ onStart, onWatchTrailer }: TitleScreenProps) {
         </svg>
       </div>
 
-      {/* Lower-center Primary Play & Trailer CTAs */}
+      {/* Lower-center Primary Play, Trailer & Cloud/Backup CTAs */}
       <div className="flex flex-col items-center gap-3 pointer-events-auto mb-2">
         <div className="flex flex-col sm:flex-row items-center gap-3">
           <button
@@ -66,6 +68,15 @@ export function TitleScreen({ onStart, onWatchTrailer }: TitleScreenProps) {
             Tonton Trailer
           </button>
         </div>
+        <button
+          type="button"
+          data-restore-open="true"
+          onClick={onOpenBackup}
+          className="game-btn-stone px-4 py-2 rounded-xl text-xs font-bold text-emerald-200 flex items-center gap-2 cursor-pointer transition-transform hover:scale-105"
+        >
+          <Cloud className="w-4 h-4 text-emerald-300" />
+          {cloudConnected ? 'Cloud Save Aktif · Kelola Cadangan' : 'Pulihkan Data / Cloud Save APK'}
+        </button>
         <p className="text-xs font-semibold text-white/95 text-stroke-sm">
           Seret untuk geser kamera · Scroll untuk zoom · Ketuk bangunan
         </p>

@@ -5,6 +5,7 @@ import { BattleResultModal } from './components/BattleResultModal';
 import { BottomDock } from './components/BottomDock';
 import { BuildingPanel } from './components/BuildingPanel';
 import { DefenseLogModal, DefenseResultModal } from './components/DefenseModals';
+import { CloudAccountInfo, SaveBackupModal } from './components/SaveBackupModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -13,7 +14,21 @@ import { TrailerOverlay, TrailerRecordingState } from './components/TrailerOverl
 import { UpgradeTrackerModal } from './components/UpgradeTrackerModal';
 import { WallConfigModal } from './components/WallConfigModal';
 import { gameAudio } from './game/audio';
+import {
+  estimateVillageProgressScore,
+  isCapacitorAndroidNative,
+  isFreshStarterVillage,
+  mirrorBackupToNativeStorage,
+  readBackupFromNativeStorage,
+} from './game/backup';
 import { BUILDING_DEFS, TROOP_TYPES } from './game/catalog';
+import {
+  loadCloudVillage,
+  saveCloudVillage,
+  signInWithGoogleCloud,
+  signOutCloud,
+  subscribeCloudAuth,
+} from './game/cloudSave';
 import { getVillageUpgradeOverview } from './game/upgradeTracker';
 import { TRAILER_DURATION_SEC } from './game/trailer';
 import { TrailerVideoRecorder, triggerVideoDownload } from './game/trailerRecorder';
@@ -81,7 +96,17 @@ export default function App() {
   const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
   const [movingBuildingId, setMovingBuildingId] = useState<string | null>(null);
   const [wallPaintMode, setWallPaintMode] = useState<boolean>(false);
-  const [openModal, setOpenModal] = useState<'none' | 'shop' | 'army' | 'settings' | 'defense_log' | 'wall_config' | 'upgrades'>('none');
+  const [openModal, setOpenModal] = useState<'none' | 'shop' | 'army' | 'settings' | 'defense_log' | 'wall_config' | 'upgrades' | 'backup'>('none');
+  const [isAndroidNative, setIsAndroidNative] = useState<boolean>(false);
+  const [cloud, setCloud] = useState<CloudAccountInfo>({
+    ready: false,
+    uid: null,
+    displayName: null,
+    email: null,
+    syncing: false,
+    lastSyncedAt: null,
+    cloudSnapshot: null,
+  });
   const [enemy, setEnemy] = useState<EnemyVillageTemplate | null>(null);
   const [selectedDeployTroop, setSelectedDeployTroop] = useState<TroopType>('barbarian');
   const [deployingHero, setDeployingHero] = useState<boolean>(false);
@@ -108,15 +133,28 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   };
 
-  // Refs for stable callbacks passed into Three.js engine
+  // Refs for stable callbacks passed into Three.js engine & debounced backup sync
   const stateRef = useRef(village);
   stateRef.current = village;
+  const cloudRef = useRef(cloud);
+  cloudRef.current = cloud;
+  const dirtyBackupRef = useRef<boolean>(false);
+  const lastNativeMirrorRef = useRef<number>(0);
+  const lastCloudUploadRef = useRef<number>(0);
+
+  const commitVillageState = (next: VillageState) => {
+    stateRef.current = next;
+    setVillage(next);
+    saveVillageToStorage(next);
+    dirtyBackupRef.current = true;
+  };
 
   const persistVillage = (updater: (prev: VillageState) => VillageState) => {
     setVillage((prev) => {
       const next = updater(prev);
       stateRef.current = next;
       saveVillageToStorage(next);
+      dirtyBackupRef.current = true;
       return next;
     });
   };
@@ -146,9 +184,7 @@ export default function App() {
       onPaintWall: (gridX, gridZ) => {
         const res = buyBuilding(stateRef.current, 'wall', gridX, gridZ, Date.now());
         if (res.ok) {
-          stateRef.current = res.state;
-          setVillage(res.state);
-          saveVillageToStorage(res.state);
+          commitVillageState(res.state);
           gameAudio.playBuild();
           return true;
         }
@@ -162,9 +198,7 @@ export default function App() {
       onCollectBuilding: (buildingId) => {
         const res = collectResource(stateRef.current, buildingId);
         if (res.amount > 0) {
-          stateRef.current = res.state;
-          setVillage(res.state);
-          saveVillageToStorage(res.state);
+          commitVillageState(res.state);
           if (res.resourceType === 'gold') gameAudio.playCollectGold();
           else gameAudio.playCollectElixir();
           showToast(`+${res.amount} ${res.resourceType === 'gold' ? 'Gold' : 'Elixir'}`);
@@ -246,6 +280,182 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [mode]);
 
+  // Restore village helper (from Cloud Save, Android Documents file, or backup code)
+  const applyRestoredVillage = (restored: VillageState, sourceLabel: string) => {
+    const ticked = tickVillage(restored, Date.now()).state;
+    stateRef.current = ticked;
+    setVillage(ticked);
+    saveVillageToStorage(ticked);
+    dirtyBackupRef.current = false;
+    void mirrorBackupToNativeStorage(ticked);
+    setSelectedBuildingId(null);
+    setMovingBuildingId(null);
+    setWallPaintMode(false);
+    engineRef.current?.setWallPaintMode(false);
+    engineRef.current?.syncHomeVillage(ticked);
+    showToast(`Desa TH ${getTownHallLevel(ticked)} dipulihkan dari ${sourceLabel}!`);
+  };
+
+  // Boot check: detect Capacitor Android + auto-recover from native backup if localStorage was wiped
+  useEffect(() => {
+    let active = true;
+    void isCapacitorAndroidNative().then(async (native) => {
+      if (!active) return;
+      setIsAndroidNative(native);
+      if (native) {
+        if (!loadVillageFromStorage()) {
+          const recovered = await readBackupFromNativeStorage();
+          if (active && recovered) {
+            applyRestoredVillage(recovered, 'cadangan perangkat');
+            return;
+          }
+        }
+        void mirrorBackupToNativeStorage(stateRef.current);
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Subscribe to Firebase Cloud Auth & auto-restore / auto-sync on sign-in
+  useEffect(() => {
+    const unsubscribe = subscribeCloudAuth(async ({ ready, user }) => {
+      if (!user) {
+        setCloud({
+          ready,
+          uid: null,
+          displayName: null,
+          email: null,
+          syncing: false,
+          lastSyncedAt: null,
+          cloudSnapshot: null,
+        });
+        return;
+      }
+
+      setCloud((prev) => ({
+        ...prev,
+        ready,
+        uid: user.uid,
+        displayName: user.displayName || 'Komandan',
+        email: user.email,
+        syncing: true,
+      }));
+
+      try {
+        const snap = await loadCloudVillage(user.uid);
+        if (snap) {
+          const localVillage = stateRef.current;
+          const localScore = estimateVillageProgressScore(localVillage);
+          const cloudScore = estimateVillageProgressScore(snap.village);
+          const shouldAutoRestore =
+            isFreshStarterVillage(localVillage) || cloudScore > localScore + 200;
+
+          if (shouldAutoRestore) {
+            applyRestoredVillage(snap.village, 'Cloud Save');
+          }
+          setCloud({
+            ready,
+            uid: user.uid,
+            displayName: user.displayName || snap.displayName,
+            email: user.email,
+            syncing: false,
+            lastSyncedAt: snap.updatedAtMs,
+            cloudSnapshot: snap,
+          });
+        } else {
+          // First login with no cloud doc yet: upload current village if not empty
+          const syncedAt = await saveCloudVillage(user.uid, user.displayName || 'Komandan', stateRef.current);
+          lastCloudUploadRef.current = syncedAt;
+          setCloud({
+            ready,
+            uid: user.uid,
+            displayName: user.displayName || 'Komandan',
+            email: user.email,
+            syncing: false,
+            lastSyncedAt: syncedAt,
+            cloudSnapshot: {
+              village: stateRef.current,
+              townHallLevel: getTownHallLevel(stateRef.current),
+              trophies: stateRef.current.trophies,
+              updatedAtMs: syncedAt,
+              displayName: user.displayName || 'Komandan',
+            },
+          });
+        }
+      } catch {
+        setCloud((prev) => ({ ...prev, ready, syncing: false }));
+      }
+    });
+
+    return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Debounced native Documents mirror & Cloud Save sync + lifecycle flush on app background
+  useEffect(() => {
+    const flushBackups = (forceCloud = false) => {
+      const now = Date.now();
+      if (dirtyBackupRef.current && now - lastNativeMirrorRef.current >= 4000) {
+        lastNativeMirrorRef.current = now;
+        void mirrorBackupToNativeStorage(stateRef.current);
+      }
+      const c = cloudRef.current;
+      if (
+        c.uid &&
+        !c.syncing &&
+        dirtyBackupRef.current &&
+        (forceCloud || now - lastCloudUploadRef.current >= 15_000)
+      ) {
+        lastCloudUploadRef.current = now;
+        dirtyBackupRef.current = false;
+        const snapshotVillage = stateRef.current;
+        void saveCloudVillage(c.uid, c.displayName || 'Komandan', snapshotVillage)
+          .then((syncedAt) => {
+            setCloud((prev) =>
+              prev.uid === c.uid
+                ? {
+                    ...prev,
+                    lastSyncedAt: syncedAt,
+                    cloudSnapshot: {
+                      village: snapshotVillage,
+                      townHallLevel: getTownHallLevel(snapshotVillage),
+                      trophies: snapshotVillage.trophies,
+                      updatedAtMs: syncedAt,
+                      displayName: prev.displayName || 'Komandan',
+                    },
+                  }
+                : prev
+            );
+          })
+          .catch(() => {
+            dirtyBackupRef.current = true;
+          });
+      }
+    };
+
+    const syncTimer = window.setInterval(() => flushBackups(false), 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushBackups(true);
+        void mirrorBackupToNativeStorage(stateRef.current);
+      }
+    };
+    const onPageHide = () => {
+      flushBackups(true);
+      void mirrorBackupToNativeStorage(stateRef.current);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearInterval(syncTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, []);
+
   // 1-second simulation ticker for upgrades, resource production, barracks training & lab research
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -257,14 +467,17 @@ export default function App() {
           stateRef.current = res.state;
           saveVillageToStorage(res.state);
           if (res.completedUpgrades.length > 0) {
+            dirtyBackupRef.current = true;
             gameAudio.playUpgradeComplete();
             showToast('Upgrade bangunan selesai!');
           }
           if (res.labFinished) {
+            dirtyBackupRef.current = true;
             gameAudio.playUpgradeComplete();
             showToast(`Riset ${res.labFinished} selesai!`);
           }
           if (res.wallsAutoUpgraded > 0) {
+            dirtyBackupRef.current = true;
             gameAudio.playUpgradeComplete();
             showToast(`${res.wallsAutoUpgraded} pagar otomatis naik level!`);
           }
@@ -398,9 +611,7 @@ export default function App() {
   const handleCollectAll = () => {
     const res = collectAllResources(stateRef.current);
     if (res.gold > 0 || res.elixir > 0) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       if (res.gold > 0) gameAudio.playCollectGold();
       else gameAudio.playCollectElixir();
       showToast(`Terkumpul +${res.gold} Gold · +${res.elixir} Elixir`);
@@ -412,9 +623,7 @@ export default function App() {
   const handleCollectOne = (id: string) => {
     const res = collectResource(stateRef.current, id);
     if (res.amount > 0) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       if (res.resourceType === 'gold') gameAudio.playCollectGold();
       else gameAudio.playCollectElixir();
       showToast(`+${res.amount} ${res.resourceType === 'gold' ? 'Gold' : 'Elixir'}`);
@@ -436,9 +645,7 @@ export default function App() {
   const handleAutoWallRing = () => {
     const res = buildWallsAroundTownHall(stateRef.current, Date.now());
     if (res.placed > 0) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       gameAudio.playBuild();
       setOpenModal('none');
       showToast(`${res.placed} pagar dipasang mengelilingi Town Hall!`);
@@ -450,9 +657,7 @@ export default function App() {
   const handleUpgradeAllWalls = () => {
     const res = upgradeAllWallsToMax(stateRef.current);
     if (res.upgraded > 0) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       gameAudio.playUpgradeComplete();
       showToast(`${res.upgraded} pagar otomatis naik (maks Lv.${res.maxReachedLevel}, -${res.spentGold} Gold)!`);
     } else {
@@ -480,9 +685,7 @@ export default function App() {
         spentNow = autoRes.spentGold;
       }
     }
-    stateRef.current = nextState;
-    setVillage(nextState);
-    saveVillageToStorage(nextState);
+    commitVillageState(nextState);
     if (upgradedNow > 0) {
       gameAudio.playUpgradeComplete();
       showToast(`Auto-Upgrade Pagar AKTIF! ${upgradedNow} pagar langsung naik (-${spentNow} Gold)`);
@@ -519,9 +722,7 @@ export default function App() {
     rearrangeBuildings = true
   ) => {
     const res = applyWallFormation(stateRef.current, formationId, buyMissing, Date.now(), rearrangeBuildings);
-    stateRef.current = res.state;
-    setVillage(res.state);
-    saveVillageToStorage(res.state);
+    commitVillageState(res.state);
     setOpenModal('none');
     gameAudio.playBuild();
     const parts: string[] = [];
@@ -538,9 +739,7 @@ export default function App() {
     }
     const res = buyBuilding(stateRef.current, type, undefined, undefined, Date.now());
     if (res.ok) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       gameAudio.playBuild();
       setOpenModal('none');
       if (res.createdId) {
@@ -580,9 +779,7 @@ export default function App() {
   const handleTrainTroop = (type: TroopType) => {
     const res = queueTroopTraining(stateRef.current, type, Date.now());
     if (res.ok) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       gameAudio.playClick();
     } else {
       showToast(res.reason || 'Tidak bisa melatih pasukan');
@@ -605,9 +802,7 @@ export default function App() {
   const handleQuickFillArmy = () => {
     const res = quickFillArmyCamp(stateRef.current, true, Date.now());
     if (res.ok) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       gameAudio.playUpgradeComplete();
       showToast(`Latih cepat: +${res.added} pasukan siap tempur (Gratis 0 Elixir)!`);
     } else {
@@ -617,9 +812,7 @@ export default function App() {
 
   const handleClearArmyCamp = () => {
     const res = clearArmyCamp(stateRef.current);
-    stateRef.current = res.state;
-    setVillage(res.state);
-    saveVillageToStorage(res.state);
+    commitVillageState(res.state);
     gameAudio.playClick();
     showToast(res.cleared > 0 ? `${res.cleared} pasukan dikosongkan dari Army Camp` : 'Army Camp sudah kosong');
   };
@@ -627,9 +820,7 @@ export default function App() {
   const handleUpgradeTroop = (type: TroopType) => {
     const res = startTroopUpgrade(stateRef.current, type, Date.now());
     if (res.ok) {
-      stateRef.current = res.state;
-      setVillage(res.state);
-      saveVillageToStorage(res.state);
+      commitVillageState(res.state);
       gameAudio.playBuild();
       showToast(`Riset ${type} dimulai!`);
     } else {
@@ -737,9 +928,7 @@ export default function App() {
 
   const handleResetVillage = () => {
     const fresh = createInitialVillage(Date.now());
-    stateRef.current = fresh;
-    setVillage(fresh);
-    saveVillageToStorage(fresh);
+    commitVillageState(fresh);
     setSelectedBuildingId(null);
     setMovingBuildingId(null);
     setWallPaintMode(false);
@@ -801,7 +990,12 @@ export default function App() {
 
       {/* Title Screen */}
       {mode === 'title' && (
-        <TitleScreen onStart={handleStartGame} onWatchTrailer={() => handleOpenTrailer('title')} />
+        <TitleScreen
+          onStart={handleStartGame}
+          onWatchTrailer={() => handleOpenTrailer('title')}
+          onOpenBackup={() => setOpenModal('backup')}
+          cloudConnected={Boolean(cloud.uid)}
+        />
       )}
 
       {/* Cinematic 3D Trailer Mode */}
@@ -1046,9 +1240,82 @@ export default function App() {
       {openModal === 'settings' && (
         <SettingsModal
           settings={village.settings}
+          cloudConnected={Boolean(cloud.uid)}
           onChange={handleChangeSettings}
+          onOpenBackup={() => setOpenModal('backup')}
           onOpenTrailer={() => handleOpenTrailer('home')}
           onResetVillage={handleResetVillage}
+          onClose={() => setOpenModal('none')}
+        />
+      )}
+
+      {openModal === 'backup' && (
+        <SaveBackupModal
+          village={village}
+          cloud={cloud}
+          isAndroidNative={isAndroidNative}
+          onCloudSignIn={async () => {
+            try {
+              await signInWithGoogleCloud();
+              showToast('Berhasil terhubung ke Google Cloud Save!');
+            } catch {
+              showToast('Login Google dibatalkan atau membutuhkan koneksi internet');
+            }
+          }}
+          onCloudSignOut={async () => {
+            await signOutCloud();
+            showToast('Keluar dari akun Cloud Save');
+          }}
+          onCloudUploadNow={async () => {
+            if (!cloud.uid) return;
+            setCloud((prev) => ({ ...prev, syncing: true }));
+            try {
+              const snapshotVillage = stateRef.current;
+              const syncedAt = await saveCloudVillage(cloud.uid, cloud.displayName || 'Komandan', snapshotVillage);
+              lastCloudUploadRef.current = syncedAt;
+              dirtyBackupRef.current = false;
+              setCloud((prev) => ({
+                ...prev,
+                syncing: false,
+                lastSyncedAt: syncedAt,
+                cloudSnapshot: {
+                  village: snapshotVillage,
+                  townHallLevel: getTownHallLevel(snapshotVillage),
+                  trophies: snapshotVillage.trophies,
+                  updatedAtMs: syncedAt,
+                  displayName: prev.displayName || 'Komandan',
+                },
+              }));
+              showToast('Progres desa berhasil disimpan ke Cloud!');
+            } catch {
+              setCloud((prev) => ({ ...prev, syncing: false }));
+              showToast('Gagal menyimpan ke Cloud, coba lagi nanti');
+            }
+          }}
+          onCloudRestoreNow={async () => {
+            if (!cloud.uid) return;
+            setCloud((prev) => ({ ...prev, syncing: true }));
+            try {
+              const snap = await loadCloudVillage(cloud.uid);
+              setCloud((prev) => ({
+                ...prev,
+                syncing: false,
+                cloudSnapshot: snap,
+                lastSyncedAt: snap?.updatedAtMs ?? prev.lastSyncedAt,
+              }));
+              if (snap) {
+                applyRestoredVillage(snap.village, 'Cloud Save');
+                setOpenModal('none');
+              } else {
+                showToast('Data Cloud belum tersedia');
+              }
+            } catch {
+              setCloud((prev) => ({ ...prev, syncing: false }));
+              showToast('Gagal memuat data dari Cloud');
+            }
+          }}
+          onRestoreVillage={applyRestoredVillage}
+          onNotify={showToast}
           onClose={() => setOpenModal('none')}
         />
       )}

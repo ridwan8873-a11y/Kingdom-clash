@@ -1,0 +1,138 @@
+{
+  "entities": {
+    "VillageSave": {
+      "title": "VillageSave",
+      "description": "Cloud-synced Kingdom Clash player village save state bound strictly to the authenticated owner UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the save owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name shown in the cloud save card.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "townHallLevel": {
+          "type": "integer",
+          "description": "Current Town Hall level (1-10) for quick restore preview."
+        },
+        "version": {
+          "type": "integer",
+          "description": "Save schema version number."
+        },
+        "gridSize": {
+          "type": "integer",
+          "description": "Village grid size (24 or 44)."
+        },
+        "gold": {
+          "type": "integer",
+          "description": "Stored Gold balance."
+        },
+        "elixir": {
+          "type": "integer",
+          "description": "Stored Elixir balance."
+        },
+        "trophies": {
+          "type": "integer",
+          "description": "Player trophy count."
+        },
+        "totalWins": {
+          "type": "integer",
+          "description": "Total attack wins."
+        },
+        "totalStars": {
+          "type": "integer",
+          "description": "Total earned stars."
+        },
+        "buildings": {
+          "type": "array",
+          "description": "Placed buildings and walls on the village grid."
+        },
+        "troops": {
+          "type": "object",
+          "description": "Trained troops in army camps."
+        },
+        "troopLevels": {
+          "type": "object",
+          "description": "Researched troop levels."
+        },
+        "trainingQueue": {
+          "type": "array",
+          "description": "Active barracks training queue."
+        },
+        "labUpgrade": {
+          "type": "object",
+          "description": "Active laboratory upgrade or null."
+        },
+        "lastSavedAt": {
+          "type": "integer",
+          "description": "Client timestamp of latest village progression."
+        },
+        "defenseLog": {
+          "type": "array",
+          "description": "Recent village defense battle records (max 12)."
+        },
+        "autoRaidEnabled": {
+          "type": "boolean",
+          "description": "Whether automatic bot defense raids are enabled."
+        },
+        "nextRaidAt": {
+          "type": "integer",
+          "description": "Scheduled timestamp for next defense raid."
+        },
+        "settings": {
+          "type": "object",
+          "description": "Graphics quality, audio, and auto-upgrade preferences."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when cloud save was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest cloud sync."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "townHallLevel",
+        "version",
+        "gridSize",
+        "gold",
+        "elixir",
+        "trophies",
+        "totalWins",
+        "totalStars",
+        "buildings",
+        "troops",
+        "troopLevels",
+        "trainingQueue",
+        "labUpgrade",
+        "lastSavedAt",
+        "defenseLog",
+        "autoRaidEnabled",
+        "nextRaidAt",
+        "settings",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/villageSaves/{userId}": {
+      "schema": {
+        "$ref": "#/entities/VillageSave"
+      },
+      "description": "Per-user cloud save document preserving village progress across APK uninstalls and devices."
+    }
+  }
+}

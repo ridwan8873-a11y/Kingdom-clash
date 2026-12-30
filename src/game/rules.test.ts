@@ -799,3 +799,68 @@ test('Android APK config and GitHub Actions workflow comply with review and secu
   assert.match(workflow, /\.\/gradlew assembleDebug/);
   assert.match(workflow, /github\.event_name != 'pull_request'/);
 });
+
+test('village backup JSON, KC1 recovery code, Android backup XML, and Firestore rules work cleanly', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const {
+    BACKUP_CODE_PREFIX,
+    decodeVillageBackupCode,
+    decodeVillageBackupJson,
+    encodeVillageBackupCode,
+    encodeVillageBackupJson,
+    estimateVillageProgressScore,
+    isFreshStarterVillage,
+    sanitizeVillageState,
+  } = await import('./backup');
+
+  const starter = createInitialVillage(1000);
+  assert.equal(isFreshStarterVillage(starter), true);
+
+  let progressed = {
+    ...starter,
+    gold: 25000,
+    trophies: 420,
+    totalWins: 7,
+    buildings: starter.buildings.map((b) => (b.type === 'town_hall' ? { ...b, level: 4 } : b)),
+  };
+  assert.equal(isFreshStarterVillage(progressed), false);
+  assert.ok(estimateVillageProgressScore(progressed) > estimateVillageProgressScore(starter));
+
+  // JSON envelope export/import round-trip preserves Town Hall, gold, trophies, and buildings
+  const jsonText = encodeVillageBackupJson(progressed, 5000);
+  const fromJson = decodeVillageBackupJson(jsonText);
+  assert.ok(fromJson);
+  assert.equal(getTownHallLevel(fromJson), 4);
+  assert.equal(fromJson.gold, 25000);
+  assert.equal(fromJson.trophies, 420);
+  assert.equal(fromJson.totalWins, 7);
+
+  // KC1 recovery code round-trip works cleanly and rejects malformed strings
+  const code = encodeVillageBackupCode(progressed);
+  assert.ok(code.startsWith(BACKUP_CODE_PREFIX));
+  const fromCode = decodeVillageBackupCode(code);
+  assert.ok(fromCode);
+  assert.equal(getTownHallLevel(fromCode), 4);
+  assert.equal(fromCode.trophies, 420);
+  assert.equal(decodeVillageBackupCode('KC1:invalid!!!'), null);
+  assert.equal(decodeVillageBackupCode('random text'), null);
+
+  // Sanitize rejects missing Town Hall
+  assert.equal(sanitizeVillageState({ buildings: [{ id: 'w1', type: 'wall', level: 1, gridX: 2, gridZ: 2 }] }), null);
+
+  // Android Auto Backup XML + Manifest rules present
+  const root = process.cwd();
+  const manifest = fs.readFileSync(path.join(root, 'android/app/src/main/AndroidManifest.xml'), 'utf8');
+  assert.match(manifest, /android:fullBackupContent="@xml\/backup_rules"/);
+  assert.match(manifest, /android:dataExtractionRules="@xml\/data_extraction_rules"/);
+  assert.ok(fs.existsSync(path.join(root, 'android/app/src/main/res/xml/backup_rules.xml')));
+  assert.ok(fs.existsSync(path.join(root, 'android/app/src/main/res/xml/data_extraction_rules.xml')));
+
+  // Firestore security rules protect villageSaves/{userId}
+  const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+  assert.match(rules, /match \/villageSaves\/\{userId\}/);
+  assert.match(rules, /allow list:\s*if false;/);
+  assert.match(rules, /email_verified == true/);
+});
+

@@ -1,0 +1,181 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unspecified paths by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidVillageSave(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'townHallLevel',
+          'version',
+          'gridSize',
+          'gold',
+          'elixir',
+          'trophies',
+          'totalWins',
+          'totalStars',
+          'buildings',
+          'troops',
+          'troopLevels',
+          'trainingQueue',
+          'labUpgrade',
+          'lastSavedAt',
+          'defenseLog',
+          'autoRaidEnabled',
+          'nextRaidAt',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'townHallLevel',
+          'version',
+          'gridSize',
+          'gold',
+          'elixir',
+          'trophies',
+          'totalWins',
+          'totalStars',
+          'buildings',
+          'troops',
+          'troopLevels',
+          'trainingQueue',
+          'labUpgrade',
+          'lastSavedAt',
+          'defenseLog',
+          'autoRaidEnabled',
+          'nextRaidAt',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.displayName is string &&
+        data.displayName.size() <= 80 &&
+        data.townHallLevel is int &&
+        data.townHallLevel >= 1 &&
+        data.townHallLevel <= 10 &&
+        data.version is int &&
+        data.version >= 1 &&
+        data.version <= 100 &&
+        data.gridSize is int &&
+        data.gridSize >= 24 &&
+        data.gridSize <= 44 &&
+        data.gold is int &&
+        data.gold >= 0 &&
+        data.gold <= 100000000 &&
+        data.elixir is int &&
+        data.elixir >= 0 &&
+        data.elixir <= 100000000 &&
+        data.trophies is int &&
+        data.trophies >= 0 &&
+        data.trophies <= 100000 &&
+        data.totalWins is int &&
+        data.totalWins >= 0 &&
+        data.totalWins <= 1000000 &&
+        data.totalStars is int &&
+        data.totalStars >= 0 &&
+        data.totalStars <= 1000000 &&
+        data.buildings is list &&
+        data.buildings.size() >= 1 &&
+        data.buildings.size() <= 500 &&
+        data.buildings[0] is map &&
+        data.troops is map &&
+        data.troopLevels is map &&
+        data.trainingQueue is list &&
+        data.trainingQueue.size() <= 150 &&
+        (data.trainingQueue.size() == 0 || data.trainingQueue[0] is map) &&
+        (data.labUpgrade == null || data.labUpgrade is map) &&
+        data.lastSavedAt is number &&
+        data.lastSavedAt >= 0 &&
+        data.defenseLog is list &&
+        data.defenseLog.size() <= 12 &&
+        (data.defenseLog.size() == 0 || data.defenseLog[0] is map) &&
+        data.autoRaidEnabled is bool &&
+        data.nextRaidAt is number &&
+        data.nextRaidAt >= 0 &&
+        data.settings is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /villageSaves/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidVillageSave(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidVillageSave(incoming(), userId) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'townHallLevel',
+          'version',
+          'gridSize',
+          'gold',
+          'elixir',
+          'trophies',
+          'totalWins',
+          'totalStars',
+          'buildings',
+          'troops',
+          'troopLevels',
+          'trainingQueue',
+          'labUpgrade',
+          'lastSavedAt',
+          'defenseLog',
+          'autoRaidEnabled',
+          'nextRaidAt',
+          'settings',
+          'updatedAt'
+        ]) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId);
+    }
+  }
+}

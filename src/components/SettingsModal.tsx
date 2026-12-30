@@ -1,16 +1,26 @@
 import React, { useState } from 'react';
-import { Film, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
+import { Cloud, Film, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import { GameSettings, GraphicsQuality } from '../game/types';
 
 interface SettingsModalProps {
   settings: GameSettings;
+  cloudConnected?: boolean;
   onChange: (next: GameSettings) => void;
+  onOpenBackup: () => void;
   onOpenTrailer: () => void;
   onResetVillage: () => void;
   onClose: () => void;
 }
 
-export function SettingsModal({ settings, onChange, onOpenTrailer, onResetVillage, onClose }: SettingsModalProps) {
+export function SettingsModal({
+  settings,
+  cloudConnected,
+  onChange,
+  onOpenBackup,
+  onOpenTrailer,
+  onResetVillage,
+  onClose,
+}: SettingsModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const qualities: GraphicsQuality[] = ['low', 'medium', 'high'];
 
@@ -46,8 +56,23 @@ export function SettingsModal({ settings, onChange, onOpenTrailer, onResetVillag
           </p>
         </div>
 
-        {/* Audio Toggles & Trailer Mode */}
+        {/* Cloud Save, Audio Toggles & Trailer Mode */}
         <div className="space-y-2.5 mb-5">
+          <button
+            type="button"
+            data-open-backup="true"
+            onClick={onOpenBackup}
+            className="w-full game-btn-stone px-3.5 py-2.5 rounded-xl flex items-center justify-between text-sm font-bold text-emerald-200 cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-emerald-300" />
+              Cloud Save &amp; Backup APK
+            </span>
+            <span className={cloudConnected ? 'text-emerald-300 text-xs' : 'text-amber-300 text-xs'}>
+              {cloudConnected ? 'Terhubung' : 'Kelola'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => onChange({ ...settings, musicEnabled: !settings.musicEnabled })}
