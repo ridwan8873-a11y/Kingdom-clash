@@ -783,7 +783,10 @@ test('Android APK config and GitHub Actions workflow comply with review and secu
   assert.match(workflow, /actions\/checkout@v4/);
   assert.match(workflow, /actions\/setup-node@v4/);
   assert.match(workflow, /actions\/setup-java@v4/);
-  assert.match(workflow, /android-actions\/setup-android@v3/);
+  assert.match(workflow, /Configure Android SDK \(API 35\)/);
+  assert.match(workflow, /platforms;android-35/);
+  assert.match(workflow, /build-tools;35\.0\.0/);
+  assert.doesNotMatch(workflow, /android-actions\/setup-android@v3/);
   assert.match(workflow, /gradle\/actions\/setup-gradle@v4/);
   assert.match(workflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /actions\/download-artifact@v4/);

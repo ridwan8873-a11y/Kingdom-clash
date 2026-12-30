@@ -10,3 +10,4 @@ coverage/
 *.aab
 *.jks
 *.keystore
+public/assets/aistudio/
