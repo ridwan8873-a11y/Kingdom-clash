@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BUILDING_DEFS, GRID_SIZE, TROOP_TYPES } from './catalog';
 import { createInitialVillage, getTownHallLevel, migrateVillageGrid, saveVillageToStorage } from './rules';
 import { BuildingType, PlacedBuilding, TroopType, VillageState } from './types';
@@ -6,6 +7,15 @@ export const BACKUP_CODE_PREFIX = 'KC1:';
 export const BACKUP_FILENAME = 'kingdom-clash-save.json';
 export const NATIVE_DOCUMENTS_SUBPATH = `KingdomClash/${BACKUP_FILENAME}`;
 export const NATIVE_DATA_SUBPATH = 'kingdom-clash-backup.json';
+
+export interface KingdomBackupPluginInterface {
+  writeDownloadBackup(options: { data: string }): Promise<{ ok: boolean; publicPath?: string }>;
+  readInternalBackup(): Promise<{ found: boolean; data?: string }>;
+  pickBackupFile(): Promise<{ cancelled: boolean; name?: string; data?: string }>;
+  saveBackupAs(options: { data: string; filename?: string }): Promise<{ cancelled: boolean; name?: string }>;
+}
+
+const KingdomBackup = registerPlugin<KingdomBackupPluginInterface>('KingdomBackup');
 
 interface BackupEnvelopeV1 {
   app: 'kingdom-clash';
@@ -243,7 +253,6 @@ export function isFreshStarterVillage(state: VillageState): boolean {
 export async function isCapacitorAndroidNative(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   try {
-    const { Capacitor } = await import('@capacitor/core');
     return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
   } catch {
     return false;
@@ -253,12 +262,19 @@ export async function isCapacitorAndroidNative(): Promise<boolean> {
 export async function mirrorBackupToNativeStorage(state: VillageState): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   try {
-    const { Capacitor } = await import('@capacitor/core');
     if (!Capacitor.isNativePlatform()) return false;
-    const { Directory, Encoding, Filesystem } = await import('@capacitor/filesystem');
     const payload = encodeVillageBackupJson(state);
 
-    // 1. Write inside app Files directory (covered by Android Auto Backup rules)
+    // 1. Primary native MediaStore.Downloads + internal filesDir (survives uninstall on Android 10-15)
+    try {
+      const nativeRes = await KingdomBackup.writeDownloadBackup({ data: payload });
+      if (nativeRes?.ok) return true;
+    } catch {
+      // Fall through to @capacitor/filesystem fallback
+    }
+
+    // 2. Fallback via @capacitor/filesystem
+    const { Directory, Encoding, Filesystem } = await import('@capacitor/filesystem');
     await Filesystem.writeFile({
       path: NATIVE_DATA_SUBPATH,
       data: payload,
@@ -266,7 +282,6 @@ export async function mirrorBackupToNativeStorage(state: VillageState): Promise<
       encoding: Encoding.UTF8,
     });
 
-    // 2. Mirror into public Documents/KingdomClash (retained even after APK uninstall!)
     try {
       await Filesystem.writeFile({
         path: NATIVE_DOCUMENTS_SUBPATH,
@@ -287,10 +302,24 @@ export async function mirrorBackupToNativeStorage(state: VillageState): Promise<
 export async function readBackupFromNativeStorage(): Promise<VillageState | null> {
   if (typeof window === 'undefined') return null;
   try {
-    const { Capacitor } = await import('@capacitor/core');
     if (!Capacitor.isNativePlatform()) return null;
-    const { Directory, Encoding, Filesystem } = await import('@capacitor/filesystem');
 
+    // 1. Primary native MediaStore.Downloads / filesDir read
+    try {
+      const nativeRes = await KingdomBackup.readInternalBackup();
+      if (nativeRes?.found && typeof nativeRes.data === 'string') {
+        const decoded = decodeVillageBackupJson(nativeRes.data);
+        if (decoded) {
+          saveVillageToStorage(decoded);
+          return decoded;
+        }
+      }
+    } catch {
+      // Fall through to @capacitor/filesystem fallback
+    }
+
+    // 2. Fallback via @capacitor/filesystem
+    const { Directory, Encoding, Filesystem } = await import('@capacitor/filesystem');
     for (const target of [
       { directory: Directory.Data, path: NATIVE_DATA_SUBPATH },
       { directory: Directory.Documents, path: NATIVE_DOCUMENTS_SUBPATH },
@@ -322,10 +351,20 @@ export async function exportBackupFile(state: VillageState): Promise<{ ok: boole
   const payload = encodeVillageBackupJson(state);
   if (typeof window !== 'undefined') {
     try {
-      const { Capacitor } = await import('@capacitor/core');
       if (Capacitor.isNativePlatform()) {
+        try {
+          const nativeRes = await KingdomBackup.writeDownloadBackup({ data: payload });
+          if (nativeRes?.ok) {
+            return {
+              ok: true,
+              locationLabel: nativeRes.publicPath || `Download/${NATIVE_DOCUMENTS_SUBPATH}`,
+            };
+          }
+        } catch {
+          // Fall through to @capacitor/filesystem fallback
+        }
+
         const { Directory, Encoding, Filesystem } = await import('@capacitor/filesystem');
-        // Write timestamped + latest snapshot inside Documents/KingdomClash so prior-UID files never cause EEXIST errors after reinstall
         const stampedName = `KingdomClash/kingdom-clash-backup-th${getTownHallLevel(state)}-${new Date().toISOString().slice(0, 10)}.json`;
         await Filesystem.writeFile({
           path: stampedName,
@@ -334,17 +373,6 @@ export async function exportBackupFile(state: VillageState): Promise<{ ok: boole
           encoding: Encoding.UTF8,
           recursive: true,
         });
-        try {
-          await Filesystem.writeFile({
-            path: NATIVE_DOCUMENTS_SUBPATH,
-            data: payload,
-            directory: Directory.Documents,
-            encoding: Encoding.UTF8,
-            recursive: true,
-          });
-        } catch {
-          // Safe fallback if previous uninstall left kingdom-clash-save.json owned by old UID
-        }
         return { ok: true, locationLabel: `Documents/${stampedName}` };
       }
     } catch {
@@ -363,4 +391,55 @@ export async function exportBackupFile(state: VillageState): Promise<{ ok: boole
     return { ok: true, locationLabel: BACKUP_FILENAME };
   }
   return { ok: false, locationLabel: '' };
+}
+
+export async function saveBackupAsFromDevice(
+  state: VillageState
+): Promise<{ ok: boolean; cancelled: boolean; locationLabel: string }> {
+  if (typeof window === 'undefined') {
+    return { ok: false, cancelled: false, locationLabel: '' };
+  }
+  if (!Capacitor.isNativePlatform()) {
+    const res = await exportBackupFile(state);
+    return { ok: res.ok, cancelled: false, locationLabel: res.locationLabel };
+  }
+  try {
+    const payload = encodeVillageBackupJson(state);
+    const stampedName = `kingdom-clash-th${getTownHallLevel(state)}-${new Date().toISOString().slice(0, 10)}.json`;
+    const res = await KingdomBackup.saveBackupAs({ data: payload, filename: stampedName });
+    if (res?.cancelled) {
+      return { ok: false, cancelled: true, locationLabel: '' };
+    }
+    return {
+      ok: true,
+      cancelled: false,
+      locationLabel: res?.name || stampedName,
+    };
+  } catch {
+    return { ok: false, cancelled: false, locationLabel: '' };
+  }
+}
+
+export async function pickBackupFileFromDevice(): Promise<{
+  cancelled: boolean;
+  name: string;
+  village: VillageState | null;
+  invalid?: boolean;
+}> {
+  if (typeof window === 'undefined' || !Capacitor.isNativePlatform()) {
+    return { cancelled: false, name: '', village: null };
+  }
+  const res = await KingdomBackup.pickBackupFile();
+  if (res?.cancelled) {
+    return { cancelled: true, name: '', village: null };
+  }
+  const name = res?.name || BACKUP_FILENAME;
+  if (typeof res?.data !== 'string') {
+    return { cancelled: false, name, village: null, invalid: true };
+  }
+  const decoded = decodeVillageBackupJson(res.data);
+  if (!decoded) {
+    return { cancelled: false, name, village: null, invalid: true };
+  }
+  return { cancelled: false, name, village: decoded };
 }

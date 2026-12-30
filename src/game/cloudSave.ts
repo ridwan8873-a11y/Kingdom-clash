@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import {
   GoogleAuthProvider,
   User,
@@ -145,6 +146,11 @@ function buildFirestoreVillageFields(state: VillageState, uid: string, displayNa
 }
 
 export async function signInWithGoogleCloud(): Promise<User> {
+  if (Capacitor.isNativePlatform()) {
+    throw new Error(
+      'Login Google popup tidak tersedia di APK WebView. Gunakan Download/KingdomClash, Simpan ke Drive, atau Kode KC1.'
+    );
+  }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const cred = await signInWithPopup(auth, provider);
@@ -158,6 +164,10 @@ export async function signOutCloud(): Promise<void> {
 export function subscribeCloudAuth(
   onChange: (state: { ready: boolean; user: User | null }) => void
 ): () => void {
+  if (Capacitor.isNativePlatform()) {
+    onChange({ ready: true, user: null });
+    return () => {};
+  }
   return onAuthStateChanged(auth, (user) => {
     onChange({ ready: true, user });
   });

@@ -862,5 +862,26 @@ test('village backup JSON, KC1 recovery code, Android backup XML, and Firestore 
   assert.match(rules, /match \/villageSaves\/\{userId\}/);
   assert.match(rules, /allow list:\s*if false;/);
   assert.match(rules, /email_verified == true/);
+
+  // Native Android KingdomBackupPlugin & MainActivity registration + popup WebView guard
+  const pluginJava = fs.readFileSync(
+    path.join(root, 'android/app/src/main/java/com/kingdomclash/game/KingdomBackupPlugin.java'),
+    'utf8'
+  );
+  assert.match(pluginJava, /@CapacitorPlugin\(name\s*=\s*"KingdomBackup"\)/);
+  assert.match(pluginJava, /MediaStore\.Downloads\.EXTERNAL_CONTENT_URI/);
+  assert.match(pluginJava, /ACTION_OPEN_DOCUMENT/);
+  assert.match(pluginJava, /ACTION_CREATE_DOCUMENT/);
+
+  const mainActivity = fs.readFileSync(
+    path.join(root, 'android/app/src/main/java/com/kingdomclash/game/MainActivity.java'),
+    'utf8'
+  );
+  assert.match(mainActivity, /registerPlugin\(KingdomBackupPlugin\.class\)/);
+
+  const cloudSaveSrc = fs.readFileSync(path.join(root, 'src/game/cloudSave.ts'), 'utf8');
+  assert.match(cloudSaveSrc, /Capacitor\.isNativePlatform\(\)/);
+  const firebaseSrc = fs.readFileSync(path.join(root, 'src/game/firebase.ts'), 'utf8');
+  assert.match(firebaseSrc, /initializeAuth/);
 });
 

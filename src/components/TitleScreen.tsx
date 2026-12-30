@@ -6,9 +6,10 @@ interface TitleScreenProps {
   onWatchTrailer: () => void;
   onOpenBackup: () => void;
   cloudConnected?: boolean;
+  isAndroidNative?: boolean;
 }
 
-export function TitleScreen({ onStart, onWatchTrailer, onOpenBackup, cloudConnected }: TitleScreenProps) {
+export function TitleScreen({ onStart, onWatchTrailer, onOpenBackup, cloudConnected, isAndroidNative }: TitleScreenProps) {
   return (
     <div className="fixed inset-0 z-30 pointer-events-none flex flex-col items-center justify-between py-10 px-4">
       {/* Upper calm negative-space bespoke SVG royal crest title lockup */}
@@ -75,7 +76,11 @@ export function TitleScreen({ onStart, onWatchTrailer, onOpenBackup, cloudConnec
           className="game-btn-stone px-4 py-2 rounded-xl text-xs font-bold text-emerald-200 flex items-center gap-2 cursor-pointer transition-transform hover:scale-105"
         >
           <Cloud className="w-4 h-4 text-emerald-300" />
-          {cloudConnected ? 'Cloud Save Aktif · Kelola Cadangan' : 'Pulihkan Data / Cloud Save APK'}
+          {isAndroidNative
+            ? 'Pulihkan Data / Cadangan APK'
+            : cloudConnected
+            ? 'Cloud Save Aktif · Kelola Cadangan'
+            : 'Pulihkan Data / Cloud Save APK'}
         </button>
         <p className="text-xs font-semibold text-white/95 text-stroke-sm">
           Seret untuk geser kamera · Scroll untuk zoom · Ketuk bangunan

@@ -995,6 +995,7 @@ export default function App() {
           onWatchTrailer={() => handleOpenTrailer('title')}
           onOpenBackup={() => setOpenModal('backup')}
           cloudConnected={Boolean(cloud.uid)}
+          isAndroidNative={isAndroidNative}
         />
       )}
 
